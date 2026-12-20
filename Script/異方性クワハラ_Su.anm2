@@ -1,0 +1,390 @@
+--information:異方性クワハラ_Su v1.0.0 by Suzuke
+--label:加工
+--filter
+--[[
+    Polynomial Anisotropic Kuwahara フィルター（多項式重み付き異方性クワハラ）。
+    Kyprianidis et al. (2010) "Anisotropic Kuwahara Filtering with Polynomial Weighting Functions"
+    に基づく、輪郭の流れに沿った油絵・絵画調フィルタ効果。
+
+    [特徴]
+      - 構造テンソル（Structure Tensor）でエッジ方向と異方性を検出し、
+        サンプリング領域を輪郭に沿った楕円へ回転・伸縮させる。
+      - 8セクターの多項式重み付けと、分散の逆数によるソフト加重平均により、
+        古典的 Kuwahara の矩形ブロック感や動画でのちらつきを抑える。
+      - RGB 3チャンネルの分散和を使うため、同輝度で色相が異なる境界でも色が濁りにくい。
+      - 透過オブジェクトではアルファ値を重みに反映し、透明領域由来の縁の黒ずみを防ぐ。
+
+    [パス構成]
+      1. ps_tensor_Su    : Scharr 微分で RGB 構造テンソル (E, F, G) を算出
+                           （負値クランプ回避のため F + 0.5*(E+G) で非負パッキング）
+      2. ps_st_blur_h_Su : 構造テンソルの水平ガウスぼかし
+      3. ps_st_blur_v_Su : 構造テンソルの垂直ガウスぼかし＋固有解析（接線角度と異方性）
+      4. ps_kuwahara_Su  : 8セクター多項式異方性クワハラ本体
+
+    [使い方]
+      メディアオブジェクトのフィルタ効果として追加する。
+      シーン全体に掛けたいときはフィルタオブジェクトとしてレイヤーに置く。
+      「半径」で筆致の大きさ、「異方性」で輪郭に沿う流れの強さ、「シャープさ」で境界の締まりを調整する。
+]]
+
+--group:基本,true
+--track@radius:半径,1,24,6,0.5
+--track@sharpness:シャープさ,1,16,8,0.1
+--track@anisotropy:異方性,0,100,75,0.1
+--track@blend:強さ,0,100,100,0.1
+--group:
+
+--group:構造検出,true
+--track@tensor_sigma:構造の滑らかさ,0.5,8,2,0.1
+--track@zero_cross:セクター重なり,0.1,2,0.58,0.01
+--group:
+
+--group:品質,false
+--track@step_size:ステップ間隔,1,4,1,0.5
+--group:
+
+--[[pixelshader@ps_tensor_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float c_w, c_h, c_pad0, c_pad1;
+};
+
+float3 sample_straight(float2 uv) {
+    float4 c = tex.SampleLevel(smp, uv, 0);
+    return (c.a > 1e-4) ? (c.rgb / c.a) : float3(0.0, 0.0, 0.0);
+}
+
+// Scharr 3x3 微分フィルタでカラー構造テンソル（Di Zenzo テンソル）を算出する。
+// E = |dI/dx|^2, F = dot(dI/dx, dI/dy), G = |dI/dy|^2
+// F は負になり得るが |F| <= 0.5*(E+G) が常に成立するため、
+// F_pos = F + 0.5*(E+G) >= 0 として格納すれば線形ガウスぼかし後に厳密復元できる。
+float4 ps_tensor_Su(float4 pos : SV_Position) : SV_Target {
+    float2 inv = float2(1.0 / c_w, 1.0 / c_h);
+    float2 uv = pos.xy * inv;
+
+    float3 tl = sample_straight(uv + float2(-inv.x, -inv.y));
+    float3 tc = sample_straight(uv + float2( 0.0,   -inv.y));
+    float3 tr = sample_straight(uv + float2( inv.x, -inv.y));
+    float3 ml = sample_straight(uv + float2(-inv.x,  0.0  ));
+    float3 mr = sample_straight(uv + float2( inv.x,  0.0  ));
+    float3 bl = sample_straight(uv + float2(-inv.x,  inv.y));
+    float3 bc = sample_straight(uv + float2( 0.0,    inv.y));
+    float3 br = sample_straight(uv + float2( inv.x,  inv.y));
+
+    // Scharr 重み [3, 10, 3] / 32（Sobel より回転対称性が高く角度誤差が少ない）
+    float3 gx = (-3.0 * tl - 10.0 * ml - 3.0 * bl + 3.0 * tr + 10.0 * mr + 3.0 * br) * (1.0 / 32.0);
+    float3 gy = (-3.0 * tl - 10.0 * tc - 3.0 * tr + 3.0 * bl + 10.0 * bc + 3.0 * br) * (1.0 / 32.0);
+
+    float E = dot(gx, gx);
+    float F = dot(gx, gy);
+    float G = dot(gy, gy);
+    float F_pos = max(F + 0.5 * (E + G), 0.0);
+
+    return float4(E, F_pos, G, 1.0);
+}
+]]
+
+--[[pixelshader@ps_st_blur_h_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float c_w, c_h, c_sigma, c_pad0;
+};
+
+float4 ps_st_blur_h_Su(float4 pos : SV_Position) : SV_Target {
+    float2 inv = float2(1.0 / c_w, 1.0 / c_h);
+    float2 uv = pos.xy * inv;
+
+    float sigma = max(c_sigma, 0.25);
+    int rad = (int)ceil(2.5 * sigma);
+    rad = min(rad, 20);
+    float inv_2s2 = 0.5 / (sigma * sigma);
+
+    float3 sum = tex.SampleLevel(smp, uv, 0).rgb;
+    float wsum = 1.0;
+
+    [loop]
+    for (int i = 1; i <= rad; ++i) {
+        float fi = (float)i;
+        float w = exp(-fi * fi * inv_2s2);
+        float2 off = float2(fi * inv.x, 0.0);
+        sum += (tex.SampleLevel(smp, uv - off, 0).rgb + tex.SampleLevel(smp, uv + off, 0).rgb) * w;
+        wsum += 2.0 * w;
+    }
+
+    return float4(sum / wsum, 1.0);
+}
+]]
+
+--[[pixelshader@ps_st_blur_v_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float c_w, c_h, c_sigma, c_pad0;
+};
+
+static const float PI = 3.14159265359;
+static const float TWO_PI = 6.28318530718;
+
+// 垂直ガウスぼかし後に構造テンソルを復元し、固有値・固有ベクトルから
+// 接線角度 phi と異方性 A を求めて [0, 1] 範囲にエンコードして出力する。
+float4 ps_st_blur_v_Su(float4 pos : SV_Position) : SV_Target {
+    float2 inv = float2(1.0 / c_w, 1.0 / c_h);
+    float2 uv = pos.xy * inv;
+
+    float sigma = max(c_sigma, 0.25);
+    int rad = (int)ceil(2.5 * sigma);
+    rad = min(rad, 20);
+    float inv_2s2 = 0.5 / (sigma * sigma);
+
+    float3 sum = tex.SampleLevel(smp, uv, 0).rgb;
+    float wsum = 1.0;
+
+    [loop]
+    for (int i = 1; i <= rad; ++i) {
+        float fi = (float)i;
+        float w = exp(-fi * fi * inv_2s2);
+        float2 off = float2(0.0, fi * inv.y);
+        sum += (tex.SampleLevel(smp, uv - off, 0).rgb + tex.SampleLevel(smp, uv + off, 0).rgb) * w;
+        wsum += 2.0 * w;
+    }
+
+    float3 st = sum / wsum;
+    float E = st.x;
+    float G = st.z;
+    float F = st.y - 0.5 * (E + G);
+
+    float diff = E - G;
+    float disc = sqrt(max(diff * diff + 4.0 * F * F, 0.0));
+    float lambda1 = 0.5 * (E + G + disc);
+    float lambda2 = 0.5 * (E + G - disc);
+
+    // 最小固有値に対応する固有ベクトル（エッジの接線方向 = 筆致が伸びる方向）
+    float2 t = float2(lambda1 - E, -F);
+    float phi = (dot(t, t) > 1e-12) ? atan2(t.y, t.x) : 0.0;
+
+    float denom = lambda1 + lambda2;
+    float A = (denom > 1e-7) ? saturate((lambda1 - lambda2) / denom) : 0.0;
+
+    // phi は [-PI, PI] -> [0, 1] へエンコード
+    float phi_enc = frac(phi / TWO_PI + 1.0);
+    return float4(phi_enc, A, 0.0, 1.0);
+}
+]]
+
+--[[pixelshader@ps_kuwahara_Su:
+Texture2D tex_src : register(t0);
+Texture2D tex_tfm : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float c_w, c_h, c_radius, c_sharpness;
+    float c_alpha_ecc, c_zeta, c_eta, c_blend;
+    float c_step, c_pad0, c_pad1, c_pad2;
+};
+
+static const float TWO_PI = 6.28318530718;
+static const float INV_SQRT2 = 0.70710678118;
+
+float4 ps_kuwahara_Su(float4 pos : SV_Position) : SV_Target {
+    float2 inv = float2(1.0 / c_w, 1.0 / c_h);
+    float2 uv = pos.xy * inv;
+
+    float4 orig = tex_src.SampleLevel(smp, uv, 0);
+    if (orig.a <= 1e-4) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 orig_rgb = orig.rgb / orig.a;
+
+    float4 tfm = tex_tfm.SampleLevel(smp, uv, 0);
+    float phi = tfm.x * TWO_PI;
+    float A = tfm.y;
+
+    float cos_phi = cos(phi);
+    float sin_phi = sin(phi);
+
+    // 楕円の長軸 a（接線方向）と短軸 b（法線方向）
+    // c_alpha_ecc が大きいほど等方（円形）に近づき、小さいほど細長く伸びる。
+    float ratio = (c_alpha_ecc + A) / c_alpha_ecc;
+    float a = max(c_radius * ratio, 1.0);
+    float b = max(c_radius / ratio, 1.0);
+
+    // 回転楕円を包含する軸平行バウンディングボックス
+    float max_x = ceil(sqrt(a * a * cos_phi * cos_phi + b * b * sin_phi * sin_phi));
+    float max_y = ceil(sqrt(a * a * sin_phi * sin_phi + b * b * cos_phi * cos_phi));
+    float step_px = max(c_step, 1.0);
+
+    int nx = min((int)ceil(max_x / step_px), 48);
+    int ny = min((int)ceil(max_y / step_px), 48);
+
+    // 楕円空間 -> 正規化単位円への変換行列 SR
+    float2 sr0 = float2( cos_phi / a,  sin_phi / a);
+    float2 sr1 = float2(-sin_phi / b,  cos_phi / b);
+
+    float4 m[8];
+    float3 s[8];
+    [unroll]
+    for (int k0 = 0; k0 < 8; ++k0) {
+        m[k0] = float4(0.0, 0.0, 0.0, 0.0);
+        s[k0] = float3(0.0, 0.0, 0.0);
+    }
+
+    float zeta = c_zeta;
+    float eta = c_eta;
+
+    [loop]
+    for (int iy = -ny; iy <= ny; ++iy) {
+        float fy = (float)iy * step_px;
+        [loop]
+        for (int ix = -nx; ix <= nx; ++ix) {
+            float fx = (float)ix * step_px;
+
+            float2 v = float2(
+                sr0.x * fx + sr0.y * fy,
+                sr1.x * fx + sr1.y * fy
+            );
+
+            float r2 = dot(v, v);
+            if (r2 > 1.0) {
+                continue;
+            }
+
+            float4 sc = tex_src.SampleLevel(smp, uv + float2(fx, fy) * inv, 0);
+            if (sc.a <= 1e-4) {
+                continue;
+            }
+            float3 col = sc.rgb / sc.a;
+            float3 col2 = col * col;
+
+            // ガウス減衰（単位円縁に向かって滑らかに減衰）＋アルファ重み
+            float g = exp(-3.128 * r2) * sc.a;
+
+            // 軸方向4セクター（0, 2, 4, 6）の多項式重み
+            float vxx = zeta - eta * v.x * v.x;
+            float vyy = zeta - eta * v.y * v.y;
+
+            float z0 = max(0.0,  v.y + vxx);
+            float z2 = max(0.0, -v.x + vyy);
+            float z4 = max(0.0, -v.y + vxx);
+            float z6 = max(0.0,  v.x + vyy);
+
+            float w0 = z0 * z0;
+            float w2 = z2 * z2;
+            float w4 = z4 * z4;
+            float w6 = z6 * z6;
+
+            // 45度回転した座標で対角4セクター（1, 3, 5, 7）の多項式重み
+            float2 vr = INV_SQRT2 * float2(v.x - v.y, v.x + v.y);
+            float vrxx = zeta - eta * vr.x * vr.x;
+            float vryy = zeta - eta * vr.y * vr.y;
+
+            float z1 = max(0.0,  vr.y + vrxx);
+            float z3 = max(0.0, -vr.x + vryy);
+            float z5 = max(0.0, -vr.y + vrxx);
+            float z7 = max(0.0,  vr.x + vryy);
+
+            float w1 = z1 * z1;
+            float w3 = z3 * z3;
+            float w5 = z5 * z5;
+            float w7 = z7 * z7;
+
+            float wsum = w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7;
+            if (wsum <= 1e-7) {
+                continue;
+            }
+            float scale = g / wsum;
+
+            float w[8] = {
+                w0 * scale, w1 * scale, w2 * scale, w3 * scale,
+                w4 * scale, w5 * scale, w6 * scale, w7 * scale
+            };
+
+            [unroll]
+            for (int k1 = 0; k1 < 8; ++k1) {
+                float wk = w[k1];
+                m[k1].rgb += col * wk;
+                m[k1].w   += wk;
+                s[k1]     += col2 * wk;
+            }
+        }
+    }
+
+    float3 out_rgb = float3(0.0, 0.0, 0.0);
+    float total_w = 0.0;
+    float q_half = 0.5 * c_sharpness;
+
+    [unroll]
+    for (int k2 = 0; k2 < 8; ++k2) {
+        if (m[k2].w > 1e-6) {
+            float3 mean = m[k2].rgb / m[k2].w;
+            float3 var3 = max(s[k2] / m[k2].w - mean * mean, float3(0.0, 0.0, 0.0));
+            float s2 = var3.r + var3.g + var3.b;
+
+            // 分散が小さいセクターほど重みが大きくなるソフト選択
+            float wk = 1.0 / (1.0 + pow(abs(1000.0 * s2), q_half));
+            out_rgb += mean * wk;
+            total_w += wk;
+        }
+    }
+
+    float3 result = (total_w > 1e-6) ? (out_rgb / total_w) : orig_rgb;
+    float3 final_rgb = lerp(orig_rgb, result, c_blend);
+    return float4(final_rgb * orig.a, orig.a);
+}
+]]
+
+local w, h = obj.getpixel()
+if w <= 0 or h <= 0 then
+    return
+end
+
+local blend_v = math.max(0.0, math.min(1.0, blend / 100.0))
+if blend_v <= 0.0 then
+    return
+end
+
+local rad = math.max(1.0, radius)
+local sharp = math.max(1.0, sharpness)
+local sigma = math.max(0.5, tensor_sigma)
+local zeta = math.max(0.1, zero_cross)
+local step_px = math.max(1.0, step_size)
+
+-- 異方性 0% -> alpha=1000（ほぼ完全な等方性）, 100% -> alpha=0.5（強い異方性、長軸/短軸比 最大9倍）
+local aniso_t = math.max(0.0, math.min(1.0, anisotropy / 100.0))
+local alpha_ecc
+if aniso_t <= 0.001 then
+    alpha_ecc = 1000.0
+else
+    -- 指数補間で 0%..100% の変化を滑らかにする（50% で alpha 約 1.5〜2.0、75% で約 1.0）
+    alpha_ecc = 0.5 * (40.0 ^ (1.0 - aniso_t))
+end
+
+-- 隣接セクター中心（45度）で多項式がゼロ交差するように eta を決定
+local cos45 = math.sqrt(0.5)
+local eta = (zeta + cos45) / 0.5
+
+local ST0 = "cache:AKuwahara_Su_st0"
+local ST1 = "cache:AKuwahara_Su_st1"
+
+-- Pass 1: 構造テンソル算出
+obj.clearbuffer(ST0, w, h)
+obj.pixelshader("ps_tensor_Su", ST0, { "object" }, { w, h, 0.0, 0.0 }, "copy", "clamp")
+
+-- Pass 2: 構造テンソル水平ガウスぼかし
+obj.clearbuffer(ST1, w, h)
+obj.pixelshader("ps_st_blur_h_Su", ST1, { ST0 }, { w, h, sigma, 0.0 }, "copy", "clamp")
+
+-- Pass 3: 構造テンソル垂直ガウスぼかし＋固有解析（接線角度と異方性）
+obj.pixelshader("ps_st_blur_v_Su", ST0, { ST1 }, { w, h, sigma, 0.0 }, "copy", "clamp")
+
+-- Pass 4: Polynomial Anisotropic Kuwahara 本体
+local constants = {
+    w, h, rad, sharp,
+    alpha_ecc, zeta, eta, blend_v,
+    step_px, 0.0, 0.0, 0.0
+}
+obj.pixelshader("ps_kuwahara_Su", "object", { "object", ST0 }, constants, "copy", "clamp")

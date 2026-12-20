@@ -1,0 +1,7 @@
+build/
+dist/
+__pycache__/
+*.pyc
+.aviutl2-cli/
+.verify_tmp/
+*.cso
