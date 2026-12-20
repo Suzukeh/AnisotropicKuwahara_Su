@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 PACKAGE = "AnisotropicKuwahara_Su"
-SCRIPT = "異方性クワハラ_Su.anm2"
+SCRIPT = "油絵_Su.anm2"
 REPO_URL = "https://github.com/Suzukeh/AnisotropicKuwahara_Su"
 
 

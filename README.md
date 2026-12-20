@@ -1,4 +1,4 @@
-# 異方性クワハラ_Su (AnisotropicKuwahara_Su)
+# 油絵_Su (AnisotropicKuwahara_Su)
 
 **Polynomial Anisotropic Kuwahara フィルター**（多項式重み付き異方性クワハラ）を実装した AviUtl2 向けフィルタ効果スクリプトです。
 
@@ -6,7 +6,7 @@
 
 <img src="https://raw.githubusercontent.com/Suzukeh/AnisotropicKuwahara_Su/refs/heads/main/docs/before-after.png" width="720" alt="適用前と適用後">
 
-> 作例は AviUtl2 (v2.1.23) の実出力です（左: 適用前 / 右: 既定値適用後）。
+> 作例は AviUtl2 (v2.1.23) の実出力です（左: 適用前 / 右: 既定値適用後。テスト素材には Wikimedia Commons の CC0 実写写真を使用）。
 
 ## AI利用について
 
@@ -28,8 +28,8 @@
 ## インストール
 
 1. [Releases](https://github.com/Suzukeh/AnisotropicKuwahara_Su/releases) から最新の配布 zip（例: `AnisotropicKuwahara_Su-v1.0.0.zip`）をダウンロードします。
-2. zip 内の `Script/異方性クワハラ_Su.anm2` を、AviUtl2 の `data/Script/` 以下（例: `data/Script/Suzuke/`）に配置します。
-3. AviUtl2 を起動し、フィルタ効果の「加工」から `異方性クワハラ_Su` を追加します。
+2. zip 内の `Script/油絵_Su.anm2` を、AviUtl2 の `data/Script/` 以下（例: `data/Script/Suzuke/`）に配置します。
+3. AviUtl2 を起動し、フィルタ効果の「加工」から `油絵_Su` を追加します。
 
 詳しくは [インストール](https://github.com/Suzukeh/AnisotropicKuwahara_Su/blob/main/docs/install.md) を参照してください。
 
