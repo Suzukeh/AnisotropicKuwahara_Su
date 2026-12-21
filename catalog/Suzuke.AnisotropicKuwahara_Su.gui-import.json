@@ -1,0 +1,82 @@
+[
+  {
+    "id": "Suzuke.AnisotropicKuwahara_Su",
+    "name": "油絵_Su",
+    "type": "スクリプト",
+    "summary": "輪郭に沿って筆致が伸びる異方性クワハラ油絵フィルタ",
+    "description": "https://raw.githubusercontent.com/Suzukeh/AnisotropicKuwahara_Su/main/README.md",
+    "author": "Suzuke",
+    "repoURL": "https://github.com/Suzukeh/AnisotropicKuwahara_Su",
+    "latest-version": "v1.0.0",
+    "licenses": [
+      {
+        "type": "MIT",
+        "isCustom": false,
+        "copyrights": [
+          {
+            "years": "2026",
+            "holder": "Suzuke"
+          }
+        ],
+        "licenseBody": null
+      }
+    ],
+    "tags": [
+      "加工",
+      "油絵",
+      "絵画",
+      "クワハラ",
+      "フィルタ"
+    ],
+    "dependencies": [],
+    "images": [
+      {
+        "thumbnail": "./image/Suzuke.AnisotropicKuwahara_Su_thumbnail.png",
+        "infoImg": [
+          "./image/Suzuke.AnisotropicKuwahara_Su_preview.png"
+        ]
+      }
+    ],
+    "installer": {
+      "source": {
+        "direct": null,
+        "github": {
+          "owner": "Suzukeh",
+          "repo": "AnisotropicKuwahara_Su",
+          "pattern": "^AnisotropicKuwahara_Su-v.*\\.zip$"
+        }
+      },
+      "install": [
+        {
+          "action": "download"
+        },
+        {
+          "action": "extract"
+        },
+        {
+          "action": "copy",
+          "from": "{tmp}/Script/油絵_Su.anm2",
+          "to": "{scriptsDir}/AnisotropicKuwahara_Su"
+        }
+      ],
+      "uninstall": [
+        {
+          "action": "delete",
+          "path": "{scriptsDir}/AnisotropicKuwahara_Su/油絵_Su.anm2"
+        }
+      ]
+    },
+    "version": [
+      {
+        "version": "v1.0.0",
+        "release_date": "2026-12-21",
+        "file": [
+          {
+            "path": "{scriptsDir}/AnisotropicKuwahara_Su/油絵_Su.anm2",
+            "XXH3_128": "62ca2d09edd8806b31f7baeef92c1680"
+          }
+        ]
+      }
+    ]
+  }
+]
