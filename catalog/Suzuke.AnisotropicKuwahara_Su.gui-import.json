@@ -7,7 +7,7 @@
     "description": "https://raw.githubusercontent.com/Suzukeh/AnisotropicKuwahara_Su/main/README.md",
     "author": "Suzuke",
     "repoURL": "https://github.com/Suzukeh/AnisotropicKuwahara_Su",
-    "latest-version": "v1.0.0",
+    "latest-version": "v1.0.1",
     "licenses": [
       {
         "type": "MIT",
@@ -74,6 +74,16 @@
           {
             "path": "{scriptsDir}/AnisotropicKuwahara_Su/油絵_Su.anm2",
             "XXH3_128": "62ca2d09edd8806b31f7baeef92c1680"
+          }
+        ]
+      },
+      {
+        "version": "v1.0.1",
+        "release_date": "2026-12-21",
+        "file": [
+          {
+            "path": "{scriptsDir}/AnisotropicKuwahara_Su/油絵_Su.anm2",
+            "XXH3_128": "3aee9b84180f7d3ed70d6433e209ad88"
           }
         ]
       }
